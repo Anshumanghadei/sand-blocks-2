@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Sand Blocks</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{margin:0;height:100%;overflow:hidden;font-family:"Trebuchet MS",system-ui,sans-serif;color:#fff;touch-action:none;
+background:#244fa8 repeating-conic-gradient(#2b58b4 0 25%,#244fa8 0 50%) 0 0/44px 44px}
+#app{max-width:460px;margin:0 auto;height:100%;display:flex;flex-direction:column;align-items:center;gap:8px;padding:max(env(safe-area-inset-top),8px) 10px max(env(safe-area-inset-bottom),10px)}
+.hd{width:100%;display:flex;justify-content:space-between;font-weight:800;font-size:20px;text-shadow:0 2px 0 rgba(0,0,0,.4)}
+.crown{color:#ffd54a}
+.score{width:100%;display:flex;align-items:center;gap:10px;background:#0f2557;border:3px solid #1b3f86;border-radius:12px;padding:6px 12px;box-shadow:0 4px 0 rgba(0,0,0,.3)}
+.score span{color:#7fa6ee;font-weight:800}.score b{font-size:28px;flex:1}
+#cv{border:4px solid #1b3f86;border-radius:10px;background:#0b1a40;box-shadow:0 6px 0 rgba(0,0,0,.35)}
+.pad{display:flex;gap:10px;width:100%;margin-top:auto}
+.pad button{flex:1;height:58px;border:0;border-radius:16px;font-size:26px;font-weight:800;color:#4a2a00;background:linear-gradient(#ffe066,#ff9f1a);box-shadow:0 5px 0 #b36200;touch-action:none}
+.pad button.on{transform:translateY(4px);box-shadow:0 1px 0 #b36200}
+#ov{position:fixed;inset:0;background:rgba(8,16,40,.82);display:none;place-items:center;text-align:center}
+#ov.on{display:grid}
+#ov div{background:linear-gradient(#3a5280,#22324d);border-radius:20px;padding:26px 30px;box-shadow:0 8px 0 rgba(0,0,0,.4)}
+#ov h2{margin:0 0 6px;font-size:26px}
+#ov button{border:0;border-radius:14px;background:#3cc47c;color:#08240f;font:inherit;font-weight:800;font-size:18px;padding:12px 22px;margin-top:14px}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="hd"><div class="crown">👑 <span id="bs">0</span></div><div id="lv">लेवल 1</div></div>
+  <div class="score"><span>SCORE:</span><b id="sc">0</b><canvas id="nx" width="64" height="40"></canvas></div>
+  <canvas id="cv"></canvas>
+  <div class="pad">
+    <button data-k="l">◀</button><button data-k="r">▶</button><button data-k="o">⟳</button><button data-k="d">⬇</button>
+  </div>
+</div>
+<div id="ov"><div><h2>😢 खेल खत्म!</h2><p id="op"></p><button id="rb">⟲ फिर से खेलो</button></div></div>
+<script>
+const GW=50,GH=80,B=5;
+// 1: रेड, 2: ब्लू, 3: ग्रीन, 4: गोल्ड, 5: ऑरेंज, 6: पर्पल
+const COL=[null,[232,69,76],[61,139,253],[60,196,124],[255,204,41],[255,132,38],[168,85,247]];
+const SH={I:[[1,1,1,1]],O:[[1,1],[1,1]],T:[[0,1,0],[1,1,1]],L:[[1,0],[1,0],[1,1]],J:[[0,1],[0,1],[1,1]],S:[[0,1,1],[1,1,0]],Z:[[1,1,0],[0,1,1]]};
+const KS=Object.keys(SH),$=id=>document.getElementById(id);
+const cv=$('cv'),ctx=cv.getContext('2d'),nx=$('nx').getContext('2d');
+const oc=document.createElement('canvas'),fc=document.createElement('canvas');
+oc.width=fc.width=GW;oc.height=fc.height=GH;
+const octx=oc.getContext('2d'),fctx=fc.getContext('2d'),img=octx.createImageData(GW,GH),fx=fctx.createImageData(GW,GH);
+let S=6,g,fl,p,np,score,best=0,level,over,fr,dropT,parts,texts,shake,lastColor=0,keys={l:0,r:0,d:0};
+try{best=+localStorage.getItem('sand_best')||0}catch(e){}
+
+let AC;function sfx(f,d,type){try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();const T=AC.currentTime,o=AC.createOscillator(),k=AC.createGain();
+o.type=type||'triangle';o.frequency.setValueAtTime(f,T);o.frequency.exponentialRampToValueAtTime(f*1.8,T+d);k.gain.setValueAtTime(.08,T);k.gain.exponentialRampToValueAtTime(.001,T+d);
+o.connect(k);k.connect(AC.destination);o.start();o.stop(T+d);if(navigator.vibrate)navigator.vibrate(12)}catch(e){}}
+
+const rgb=(c,a)=>'rgba('+c[0]+','+c[1]+','+c[2]+','+(a===undefined?1:a)+')';
+
+function newP(){
+  const totalColors=COL.length-1;
+  let c=1+(Math.random()*totalColors|0);
+  if(c===lastColor&&Math.random()<0.75){
+    c=1+((c+1+(Math.random()*(totalColors-1)|0))%totalColors);
+  }
+  lastColor=c;
+  return{m:SH[KS[Math.random()*7|0]],c};
+}
+
+function rot(m){return m[0].map((_,i)=>m.map(r=>r[i]).reverse())}
+
+function hit(m,x,y){
+  for(let r=0;r<m.length;r++)for(let c=0;c<m[0].length;c++)if(m[r][c])for(let j=0;j<B;j++)for(let i=0;i<B;i++){
+    const X=x+c*B+i,Y=y+r*B+j;if(X<0||X>=GW||Y>=GH)return true;if(Y>=0&&g[Y*GW+X])return true}
+  return false;
+}
+
+function triggerGameOver(){
+  if(over)return;
+  over=true;
+  best=Math.max(best,score);
+  try{localStorage.setItem('sand_best',best)}catch(e){}
+  $('op').textContent='स्कोर: '+score+'  •  बेस्ट: '+best;
+  $('ov').classList.add('on');
+  sfx(200,.5,'sawtooth');
+}
+
+// रेत बिल्कुल ऊपर (y === 0) को छू ले तो गेम ओवर
+function sandReachedTop(){
+  for(let x=0;x<GW;x++){
+    if(g[x] && !fl[x])return true;
+  }
+  return false;
+}
+
+// ब्लॉक को नीचे गिरने की जगह न मिले या आते ही जगह न बचे तो गेम ओवर
+function blockHasNoRoom(){
+  if(hit(p.m,p.x,p.y))return true;
+  if(hit(p.m,p.x,p.y+1)){
+    const canShiftLeft=!hit(p.m,p.x-1,p.y)&&!hit(p.m,p.x-1,p.y+1);
+    const canShiftRight=!hit(p.m,p.x+1,p.y)&&!hit(p.m,p.x+1,p.y+1);
+    if(!canShiftLeft&&!canShiftRight)return true;
+  }
+  return false;
+}
+
+function spawn(){
+  p={m:np.m,c:np.c,x:Math.floor((GW-np.m[0].length*B)/2),y:0};
+  np=newP();
+  drawNext();
+  if(blockHasNoRoom()||sandReachedTop()){
+    triggerGameOver();
+  }
+}
+
+function lock(){
+  for(let r=0;r<p.m.length;r++)for(let c=0;c<p.m[0].length;c++)if(p.m[r][c])for(let j=0;j<B;j++)for(let i=0;i<B;i++){
+    const X=p.x+c*B+i,Y=p.y+r*B+j;if(Y>=0&&X>=0&&X<GW&&Y<GH)g[Y*GW+X]=(p.c<<2)|(Math.random()*4|0)}
+  for(let k=0;k<16;k++)parts.push({x:p.x+Math.random()*p.m[0].length*B,y:p.y+p.m.length*B-2,vx:(Math.random()-.5)*1.4,vy:-Math.random()*1.2,l:20,c:COL[p.c]});
+  sfx(140,.12);
+  if(sandReachedTop()){
+    triggerGameOver();
+    return;
+  }
+  spawn();
+}
+
+function sand(){
+  const dir=fr&1;
+  for(let y=GH-2;y>=0;y--)for(let k=0;k<GW;k++){
+    const x=dir?k:GW-1-k,i=y*GW+x,v=g[i];if(!v||fl[i])continue;
+    const b=i+GW;
+    if(!g[b]){g[b]=v;g[i]=0;continue}
+    const d=Math.random()<.5?-1:1;
+    for(const dx of[d,-d]){const nx2=x+dx;if(nx2<0||nx2>=GW)continue;if(!g[b+dx]&&!g[i+dx]){g[b+dx]=v;g[i]=0;break}}
+  }
+}
+
+function detect(){
+  const totalColors=COL.length-1;
+  for(let c=1;c<=totalColors;c++){
+    const seen=new Uint8Array(GW*GH),st=[],all=[];let reach=false;
+    for(let y=0;y<GH;y++){const i=y*GW;if((g[i]>>2)===c&&!fl[i]){seen[i]=1;st.push(i)}}
+    while(st.length){
+      const i=st.pop();all.push(i);const x=i%GW,y=(i/GW)|0;if(x===GW-1)reach=true;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const X=x+dx,Y=y+dy;if(X<0||Y<0||X>=GW||Y>=GH)continue;
+        const j=Y*GW+X;if(!seen[j]&&!fl[j]&&(g[j]>>2)===c){seen[j]=1;st.push(j)}}
+    }
+    if(reach){
+      let sx=0,sy=0;all.forEach(i=>{fl[i]=42;sx+=i%GW;sy+=(i/GW)|0});
+      score+=all.length;level=1+Math.floor(score/1500);shake=16;
+      texts.push({x:sx/all.length,y:sy/all.length,t:'+'+all.length,l:60});
+      for(let k=0;k<50;k++){const i=all[Math.random()*all.length|0];parts.push({x:i%GW,y:(i/GW)|0,vx:(Math.random()-.5)*2.4,vy:-Math.random()*2.4,l:35,c:[255,255,255]})}
+      sfx(520,.4);$('sc').textContent=score;$('lv').textContent='लेवल '+level;
+    }
+  }
+}
+
+function step(){
+  fr++;
+  for(let n=0;n<2;n++)sand();
+  for(let i=0;i<g.length;i++)if(fl[i]&&--fl[i]===0)g[i]=0;
+  if(fr%10===0)detect();
+  parts.forEach(q=>{q.x+=q.vx;q.y+=q.vy;q.vy+=.08;q.l--});parts=parts.filter(q=>q.l>0);
+  texts.forEach(t=>{t.y-=.3;t.l--});texts=texts.filter(t=>t.l>0);
+  if(shake>0)shake--;
+  if(over)return;
+  if(sandReachedTop()){
+    triggerGameOver();
+    return;
+  }
+  if(keys.l&&!hit(p.m,p.x-1,p.y))p.x--;
+  if(keys.r&&!hit(p.m,p.x+1,p.y))p.x++;
+  const fallSpeed = Math.min(1.15, 0.24 + (level - 1) * 0.045);
+  dropT += fallSpeed + (keys.d ? 2.2 : 0);
+  while(dropT>=1&&!over){dropT--;if(!hit(p.m,p.x,p.y+1))p.y++;else{lock();dropT=0}}
+}
+
+function rotate(){
+  if(over)return;const m=rot(p.m);
+  for(const o of[0,-3,3,-6,6,-10,10])if(!hit(m,p.x+o,p.y)){p.m=m;p.x+=o;sfx(380,.08);return}
+}
+
+function blk(c,x,y,s,col){
+  c.fillStyle=rgb(col);c.fillRect(x,y,s,s);
+  c.fillStyle='rgba(255,255,255,.4)';c.fillRect(x,y,s,3);c.fillRect(x,y,3,s);
+  c.fillStyle='rgba(0,0,0,.3)';c.fillRect(x,y+s-3,s,3);c.fillRect(x+s-3,y,3,s);
+}
+
+function drawNext(){
+  nx.clearRect(0,0,64,40);const m=np.m,s=12;
+  m.forEach((row,r)=>row.forEach((v,c)=>{if(v)blk(nx,(64-m[0].length*s)/2+c*s,(40-m.length*s)/2+r*s,s,COL[np.c])}));
+}
+
+function draw(){
+  const d=img.data,f=fx.data,pulse=.5+.5*Math.sin(fr*.5);
+  for(let i=0;i<GW*GH;i++){
+    const v=g[i],o=i*4;
+    if(!v){d[o+3]=0;f[o+3]=0;continue}
+    const c=COL[v>>2],sh=(v&3)*9-10,w=fl[i]?pulse*.85:0;
+    d[o]=c[0]+sh+(255-c[0])*w;d[o+1]=c[1]+sh+(255-c[1])*w;d[o+2]=c[2]+sh+(255-c[2])*w;d[o+3]=255;
+    f[o]=f[o+1]=f[o+2]=255;f[o+3]=fl[i]?180:0;
+  }
+  octx.putImageData(img,0,0);fctx.putImageData(fx,0,0);
+  const W=GW*S,H=GH*S;
+  ctx.save();
+  if(shake)ctx.translate((Math.random()-.5)*shake*.5,(Math.random()-.5)*shake*.5);
+  ctx.fillStyle='#0b1a40';ctx.fillRect(0,0,W,H);
+  ctx.strokeStyle='rgba(120,160,255,.08)';ctx.beginPath();
+  for(let x=0;x<=GW;x+=B){ctx.moveTo(x*S,0);ctx.lineTo(x*S,H)}for(let y=0;y<=GH;y+=B){ctx.moveTo(0,y*S);ctx.lineTo(W,y*S)}ctx.stroke();
+  ctx.imageSmoothingEnabled=false;ctx.drawImage(oc,0,0,W,H);
+  if(texts.length||fl.some(v=>v)){try{ctx.filter='blur(6px)'}catch(e){}ctx.globalCompositeOperation='lighter';ctx.drawImage(fc,0,0,W,H);ctx.filter='none';ctx.globalCompositeOperation='source-over'}
+  if(!over){
+    let gy=p.y;while(!hit(p.m,p.x,gy+1))gy++;
+    ctx.strokeStyle=rgb(COL[p.c],.5);ctx.lineWidth=2;
+    p.m.forEach((row,r)=>row.forEach((v,c)=>{if(v)ctx.strokeRect((p.x+c*B)*S+1,(gy+r*B)*S+1,B*S-2,B*S-2)}));
+    ctx.shadowColor=rgb(COL[p.c]);ctx.shadowBlur=14;
+    p.m.forEach((row,r)=>row.forEach((v,c)=>{if(v)blk(ctx,(p.x+c*B)*S,(p.y+r*B)*S,B*S,COL[p.c])}));
+    ctx.shadowBlur=0;
+  }
+  parts.forEach(q=>{ctx.fillStyle=rgb(q.c,q.l/30);ctx.fillRect(q.x*S,q.y*S,3,3)});
+  ctx.font='bold 26px Trebuchet MS';ctx.textAlign='center';ctx.lineWidth=4;
+  texts.forEach(t=>{ctx.globalAlpha=Math.min(1,t.l/25);ctx.strokeStyle='#000';ctx.fillStyle='#ffe066';ctx.strokeText(t.t,t.x*S,t.y*S);ctx.fillText(t.t,t.x*S,t.y*S)});
+  ctx.globalAlpha=1;ctx.restore();
+}
+
+function resize(){
+  S=Math.max(3,Math.min(Math.floor((Math.min(innerWidth,460)-28)/GW),Math.floor((innerHeight-250)/GH)));
+  cv.width=GW*S;cv.height=GH*S;
+}
+
+function start(){
+  g=new Uint8Array(GW*GH);fl=new Uint8Array(GW*GH);score=0;level=1;over=false;fr=0;dropT=0;parts=[];texts=[];shake=0;lastColor=0;
+  $('sc').textContent=0;$('lv').textContent='लेवल 1';$('bs').textContent=best;$('ov').classList.remove('on');
+  np=newP();spawn();
+}
+
+document.querySelectorAll('.pad button').forEach(b=>{
+  const k=b.dataset.k;
+  b.addEventListener('pointerdown',e=>{e.preventDefault();b.classList.add('on');if(k==='o')rotate();else keys[k]=1});
+  ['pointerup','pointercancel','pointerleave'].forEach(ev=>b.addEventListener(ev,()=>{b.classList.remove('on');if(k!=='o')keys[k]=0}));
+});
+cv.addEventListener('pointerdown',rotate);
+addEventListener('keydown',e=>{if(e.key==='ArrowLeft')keys.l=1;if(e.key==='ArrowRight')keys.r=1;if(e.key==='ArrowDown')keys.d=1;if(e.key==='ArrowUp')rotate()});
+addEventListener('keyup',e=>{if(e.key==='ArrowLeft')keys.l=0;if(e.key==='ArrowRight')keys.r=0;if(e.key==='ArrowDown')keys.d=0});
+$('rb').onclick=start;
+addEventListener('resize',resize);
+let last=0,acc=0;
+function loop(t){acc+=Math.min(50,t-last);last=t;while(acc>=16.7){step();acc-=16.7}draw();$('bs').textContent=Math.max(best,score);requestAnimationFrame(loop)}
+resize();start();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
